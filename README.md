@@ -5,8 +5,9 @@ Staff can check stock levels, record sales, and manage the product catalog, cust
 
 ## Run locally
 
-You’ll need Node.js 22.12 or later and pnpm. From the directory containing package.json, run the following commands.
+You’ll need Node.js 22.12 or later and pnpm. From the directory containing package.json, run the following commands:
 
+cd frontend
 pnpm install
 pnpm dev
 
