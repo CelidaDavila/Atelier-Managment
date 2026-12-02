@@ -7,8 +7,7 @@ Staff can check stock levels, record sales, and manage the product catalog, cust
 
 You’ll need Node.js 22.12 or later and pnpm. From the directory containing package.json, run the following commands.
 
-```bash
 pnpm install
 pnpm dev
-```
+
 Note: This proyect it's not deployed yet
