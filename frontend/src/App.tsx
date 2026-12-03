@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { listCustomers, saveCustomer, type Customer } from './api/customers'
 import { listSuppliers, saveSupplier, type Supplier } from './api/suppliers'
 
 type Page = 'inicio' | 'productos' | 'inventario' | 'ventas' | 'clientes' | 'proveedores'
@@ -13,7 +14,6 @@ type Product = {
   tone: string
   variants: Variant[]
 }
-type Customer = { id: number; name: string; email: string; phone: string }
 type SaleItem = { productId: number; name: string; size: string; color: string; qty: number; price: number }
 type Sale = { id: string; date: string; customerId?: number; items: SaleItem[]; total: number }
 
@@ -27,11 +27,6 @@ const initialProducts: Product[] = [
   { id: 3, name: 'Blusa de Seda Alba', sku: 'AT-BL-021', category: 'Blusas', price: 2190, supplierId: 1, tone: '#e6dfd2', variants: [{ size: 'CH', color: 'Perla', stock: 9 }, { size: 'M', color: 'Perla', stock: 6 }, { size: 'G', color: 'Champaña', stock: 4 }] },
   { id: 4, name: 'Pantalón Colette', sku: 'AT-PA-008', category: 'Pantalones', price: 2690, supplierId: 3, tone: '#77716b', variants: [{ size: '26', color: 'Grafito', stock: 3 }, { size: '28', color: 'Grafito', stock: 2 }, { size: '30', color: 'Camel', stock: 0 }] },
   { id: 5, name: 'Falda Plisada Noa', sku: 'AT-FA-005', category: 'Faldas', price: 2450, supplierId: 2, tone: '#8b6f67', variants: [{ size: 'CH', color: 'Rosa viejo', stock: 8 }, { size: 'M', color: 'Rosa viejo', stock: 3 }] },
-]
-const initialCustomers: Customer[] = [
-  { id: 1, name: 'Elena Robles', email: 'elena@correo.mx', phone: '55 1234 8801' },
-  { id: 2, name: 'Mariana Vélez', email: 'mariana@correo.mx', phone: '55 2940 1132' },
-  { id: 3, name: 'Sofía Luna', email: 'sofia@correo.mx', phone: '55 8821 4600' },
 ]
 const initialSales: Sale[] = [
   { id: 'V-1048', date: new Date(Date.now() - 38 * 60000).toISOString(), customerId: 1, items: [{ productId: 3, name: 'Blusa de Seda Alba', size: 'M', color: 'Perla', qty: 1, price: 2190 }], total: 2190 },
@@ -124,7 +119,8 @@ function Notice({ text }: { text: string }) {
 export default function App() {
   const [page, setPage] = useState<Page>('inicio')
   const [products, setProducts] = useStored('atelier-products', initialProducts)
-  const [customers, setCustomers] = useStored('atelier-customers', initialCustomers)
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [customerStatus, setCustomerStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [supplierStatus, setSupplierStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [sales, setSales] = useStored('atelier-sales', initialSales)
@@ -136,6 +132,17 @@ export default function App() {
   ]
   const flash = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2800) }
   const goSale = () => { setPage('ventas'); setModal('new-sale') }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listCustomers(controller.signal).then(records => {
+      setCustomers(records)
+      setCustomerStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) setCustomerStatus('error')
+    })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -161,7 +168,7 @@ export default function App() {
         {page === 'productos' && <Products products={products} suppliers={suppliers} setProducts={setProducts} flash={flash}/>}
         {page === 'inventario' && <Inventory products={products} setProducts={setProducts} flash={flash}/>}
         {page === 'ventas' && <Sales sales={sales} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
-        {page === 'clientes' && <Customers customers={customers} setCustomers={setCustomers} sales={sales} flash={flash}/>}
+        {page === 'clientes' && <Customers customers={customers} setCustomers={setCustomers} status={customerStatus} sales={sales} flash={flash}/>}
         {page === 'proveedores' && <Suppliers suppliers={suppliers} setSuppliers={setSuppliers} status={supplierStatus} products={products} flash={flash}/>}
       </div>
     </main>
@@ -338,18 +345,47 @@ function NewSale({ products, customers, onClose, onConfirm }: { products: Produc
   </Modal>
 }
 
-function Customers({ customers, setCustomers, sales, flash }: { customers: Customer[]; setCustomers: (c: Customer[]) => void; sales: Sale[]; flash: (m: string) => void }) {
-  const [search, setSearch] = useState(''); const [editing, setEditing] = useState<Customer | null | undefined>(undefined); const [selected, setSelected] = useState<Customer | null>(null)
+function Customers({ customers, setCustomers, status, sales, flash }: { customers: Customer[]; setCustomers: React.Dispatch<React.SetStateAction<Customer[]>>; status: 'loading' | 'ready' | 'error'; sales: Sale[]; flash: (m: string) => void }) {
+  const [search, setSearch] = useState('')
+  const [editing, setEditing] = useState<Customer | null | undefined>(undefined)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const selected = customers.find(customer => customer.id === selectedId)
   const filtered = customers.filter(c => (c.name + c.email + c.phone).toLowerCase().includes(search.toLowerCase()))
+  const closeForm = () => {
+    if (saving) return
+    setSaveError('')
+    setEditing(undefined)
+  }
+  async function persistCustomer(value: Customer) {
+    if (saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const saved = await saveCustomer(value, editing?.id)
+      setCustomers(current => editing
+        ? current.map(customer => customer.id === saved.id ? saved : customer)
+        : [...current, saved])
+      setEditing(undefined)
+      flash('Cliente guardado correctamente')
+    } catch {
+      setSaveError('No se pudo guardar el cliente. Intenta de nuevo.')
+    } finally {
+      setSaving(false)
+    }
+  }
   return <>
-    <Header eyebrow="RELACIONES" title="Clientes" description={`${customers.length} perfiles registrados.`} action={<Button onClick={() => setEditing(null)}><Icon name="plus" size={17}/>Nuevo cliente</Button>}/>
+    <Header eyebrow="RELACIONES" title="Clientes" description={`${customers.length} perfiles registrados.`} action={<Button disabled={status !== 'ready'} onClick={() => setEditing(null)}><Icon name="plus" size={17}/>Nuevo cliente</Button>}/>
+    {status === 'loading' && <p role="status">Cargando clientes…</p>}
+    {status === 'error' && <p role="alert">No se pudieron cargar los clientes. Verifica que Flask esté activo y recarga la página.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar nombre, correo o teléfono"/><span className="result-count">{filtered.length} clientes</span></div>
     <div className="table-card"><table><thead><tr><th>Cliente</th><th>Contacto</th><th>Compras</th><th>Total histórico</th><th></th></tr></thead><tbody>{filtered.map(c => {
       const history = sales.filter(s => s.customerId === c.id)
-      return <tr key={c.id}><td><div className="person"><span>{c.name.split(' ').map(x => x[0]).slice(0, 2).join('')}</span><strong>{c.name}</strong></div></td><td><div className="contact"><span>{c.email}</span><small>{c.phone}</small></div></td><td>{history.length}</td><td><strong>{money.format(history.reduce((a, s) => a + s.total, 0))}</strong></td><td><button className="text-link" onClick={() => setSelected(c)}>Ver perfil</button><button className="icon-button" onClick={() => setEditing(c)} aria-label="Editar"><Icon name="edit" size={16}/></button></td></tr>
+      return <tr key={c.id}><td><div className="person"><span>{c.name.split(' ').map(x => x[0]).slice(0, 2).join('')}</span><strong>{c.name}</strong></div></td><td><div className="contact"><span>{c.email}</span><small>{c.phone}</small></div></td><td>{history.length}</td><td><strong>{money.format(history.reduce((a, s) => a + s.total, 0))}</strong></td><td><button className="text-link" onClick={() => setSelectedId(c.id)}>Ver perfil</button><button className="icon-button" onClick={() => setEditing(c)} aria-label="Editar"><Icon name="edit" size={16}/></button></td></tr>
     })}</tbody></table></div>
-    {editing !== undefined && <ContactForm type="cliente" value={editing} onClose={() => setEditing(undefined)} onSave={v => { setCustomers(editing ? customers.map(c => c.id === v.id ? v as Customer : c) : [...customers, v as Customer]); setEditing(undefined); flash('Cliente guardado correctamente') }}/>}
-    {selected && <Modal title={selected.name} subtitle={`${selected.email} · ${selected.phone}`} onClose={() => setSelected(null)}><p className="eyebrow profile-label">HISTORIAL DE COMPRAS</p><div className="profile-history">{sales.filter(s => s.customerId === selected.id).map(s => <div key={s.id}><div><strong>{s.items.map(i => i.name).join(', ')}</strong><span>{dateText(s.date)} · {s.id}</span></div><b>{money.format(s.total)}</b></div>)}{!sales.some(s => s.customerId === selected.id) && <Empty>Sin compras registradas.</Empty>}</div></Modal>}
+    {editing !== undefined && <ContactForm type="cliente" value={editing} onClose={closeForm} onSave={persistCustomer} saving={saving} saveError={saveError}/>}
+    {selected && <Modal title={selected.name} subtitle={`${selected.email} · ${selected.phone}`} onClose={() => setSelectedId(null)}><p className="eyebrow profile-label">HISTORIAL DE COMPRAS</p><div className="profile-history">{sales.filter(s => s.customerId === selected.id).map(s => <div key={s.id}><div><strong>{s.items.map(i => i.name).join(', ')}</strong><span>{dateText(s.date)} · {s.id}</span></div><b>{money.format(s.total)}</b></div>)}{!sales.some(s => s.customerId === selected.id) && <Empty>Sin compras registradas.</Empty>}</div></Modal>}
   </>
 }
 
