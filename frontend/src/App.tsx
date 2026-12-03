@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { listSuppliers, saveSupplier, type Supplier } from './api/suppliers'
 
 type Page = 'inicio' | 'productos' | 'inventario' | 'ventas' | 'clientes' | 'proveedores'
 type Variant = { size: string; color: string; stock: number }
@@ -13,7 +14,6 @@ type Product = {
   variants: Variant[]
 }
 type Customer = { id: number; name: string; email: string; phone: string }
-type Supplier = { id: number; name: string; contact: string; email: string; phone: string }
 type SaleItem = { productId: number; name: string; size: string; color: string; qty: number; price: number }
 type Sale = { id: string; date: string; customerId?: number; items: SaleItem[]; total: number }
 
@@ -32,11 +32,6 @@ const initialCustomers: Customer[] = [
   { id: 1, name: 'Elena Robles', email: 'elena@correo.mx', phone: '55 1234 8801' },
   { id: 2, name: 'Mariana Vélez', email: 'mariana@correo.mx', phone: '55 2940 1132' },
   { id: 3, name: 'Sofía Luna', email: 'sofia@correo.mx', phone: '55 8821 4600' },
-]
-const initialSuppliers: Supplier[] = [
-  { id: 1, name: 'Maison Textil', contact: 'Claudia Ríos', email: 'pedidos@maisontextil.mx', phone: '55 4008 2190' },
-  { id: 2, name: 'Atelier del Sur', contact: 'Pablo Serra', email: 'ventas@atelierdelsur.mx', phone: '33 2188 4401' },
-  { id: 3, name: 'Lino & Forma', contact: 'Teresa Vidal', email: 'hola@linoforma.mx', phone: '81 1992 3170' },
 ]
 const initialSales: Sale[] = [
   { id: 'V-1048', date: new Date(Date.now() - 38 * 60000).toISOString(), customerId: 1, items: [{ productId: 3, name: 'Blusa de Seda Alba', size: 'M', color: 'Perla', qty: 1, price: 2190 }], total: 2190 },
@@ -130,7 +125,8 @@ export default function App() {
   const [page, setPage] = useState<Page>('inicio')
   const [products, setProducts] = useStored('atelier-products', initialProducts)
   const [customers, setCustomers] = useStored('atelier-customers', initialCustomers)
-  const [suppliers, setSuppliers] = useStored('atelier-suppliers', initialSuppliers)
+  const [suppliers, setSuppliers] = useState<Supplier[]>([])
+  const [supplierStatus, setSupplierStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [sales, setSales] = useStored('atelier-sales', initialSales)
   const [notice, setNotice] = useState('')
   const [modal, setModal] = useState<string | null>(null)
@@ -140,6 +136,17 @@ export default function App() {
   ]
   const flash = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2800) }
   const goSale = () => { setPage('ventas'); setModal('new-sale') }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listSuppliers(controller.signal).then(records => {
+      setSuppliers(records)
+      setSupplierStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) setSupplierStatus('error')
+    })
+    return () => controller.abort()
+  }, [])
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -155,7 +162,7 @@ export default function App() {
         {page === 'inventario' && <Inventory products={products} setProducts={setProducts} flash={flash}/>}
         {page === 'ventas' && <Sales sales={sales} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
         {page === 'clientes' && <Customers customers={customers} setCustomers={setCustomers} sales={sales} flash={flash}/>}
-        {page === 'proveedores' && <Suppliers suppliers={suppliers} setSuppliers={setSuppliers} products={products} flash={flash}/>}
+        {page === 'proveedores' && <Suppliers suppliers={suppliers} setSuppliers={setSuppliers} status={supplierStatus} products={products} flash={flash}/>}
       </div>
     </main>
     {modal === 'new-sale' && <NewSale products={products} customers={customers} onClose={() => setModal(null)} onConfirm={(items, customerId) => {
@@ -346,18 +353,44 @@ function Customers({ customers, setCustomers, sales, flash }: { customers: Custo
   </>
 }
 
-function Suppliers({ suppliers, setSuppliers, products, flash }: { suppliers: Supplier[]; setSuppliers: (s: Supplier[]) => void; products: Product[]; flash: (m: string) => void }) {
+function Suppliers({ suppliers, setSuppliers, status, products, flash }: { suppliers: Supplier[]; setSuppliers: React.Dispatch<React.SetStateAction<Supplier[]>>; status: 'loading' | 'ready' | 'error'; products: Product[]; flash: (m: string) => void }) {
   const [search, setSearch] = useState(''); const [editing, setEditing] = useState<Supplier | null | undefined>(undefined)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const filtered = suppliers.filter(s => (s.name + s.contact + s.email).toLowerCase().includes(search.toLowerCase()))
+  const closeForm = () => {
+    if (saving) return
+    setSaveError('')
+    setEditing(undefined)
+  }
+  async function persistSupplier(value: Customer | Supplier) {
+    if (!('contact' in value) || saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const saved = await saveSupplier(value, editing?.id)
+      setSuppliers(current => editing
+        ? current.map(supplier => supplier.id === saved.id ? saved : supplier)
+        : [...current, saved])
+      setEditing(undefined)
+      flash('Proveedor guardado correctamente')
+    } catch {
+      setSaveError('No se pudo guardar el proveedor. Intenta de nuevo.')
+    } finally {
+      setSaving(false)
+    }
+  }
   return <>
-    <Header eyebrow="ABASTECIMIENTO" title="Proveedores" description="Directorio de aliados y prendas asociadas." action={<Button onClick={() => setEditing(null)}><Icon name="plus" size={17}/>Nuevo proveedor</Button>}/>
+    <Header eyebrow="ABASTECIMIENTO" title="Proveedores" description="Directorio de aliados y prendas asociadas." action={<Button disabled={status !== 'ready'} onClick={() => setEditing(null)}><Icon name="plus" size={17}/>Nuevo proveedor</Button>}/>
+    {status === 'loading' && <p role="status">Cargando proveedores…</p>}
+    {status === 'error' && <p role="alert">No se pudieron cargar los proveedores. Verifica que Flask esté activo y recarga la página.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar proveedor o contacto"/><span className="result-count">{filtered.length} proveedores</span></div>
     <div className="supplier-grid">{filtered.map(s => <article className="supplier-card" key={s.id}><div className="supplier-title"><span>{s.name.charAt(0)}</span><div><p className="eyebrow">PROVEEDOR</p><h3>{s.name}</h3></div><button className="icon-button" aria-label="Editar proveedor" onClick={() => setEditing(s)}><Icon name="edit" size={16}/></button></div><div className="supplier-contact"><div><span>Contacto</span><strong>{s.contact}</strong></div><div><span>Correo</span><strong>{s.email}</strong></div><div><span>Teléfono</span><strong>{s.phone}</strong></div></div><div className="associated"><span>Productos asociados</span><div>{products.filter(p => p.supplierId === s.id).map(p => <span key={p.id}>{p.name}</span>)}{!products.some(p => p.supplierId === s.id) && <small>Sin productos asociados</small>}</div></div></article>)}</div>
-    {editing !== undefined && <ContactForm type="proveedor" value={editing} onClose={() => setEditing(undefined)} onSave={v => { setSuppliers(editing ? suppliers.map(s => s.id === v.id ? v as Supplier : s) : [...suppliers, v as Supplier]); setEditing(undefined); flash('Proveedor guardado correctamente') }}/>}
+    {editing !== undefined && <ContactForm type="proveedor" value={editing} onClose={closeForm} onSave={persistSupplier} saving={saving} saveError={saveError}/>}
   </>
 }
 
-function ContactForm({ type, value, onClose, onSave }: { type: 'cliente' | 'proveedor'; value: Customer | Supplier | null; onClose: () => void; onSave: (v: Customer | Supplier) => void }) {
+function ContactForm({ type, value, onClose, onSave, saving = false, saveError }: { type: 'cliente' | 'proveedor'; value: Customer | Supplier | null; onClose: () => void; onSave: (v: Customer | Supplier) => void; saving?: boolean; saveError?: string }) {
   const isSupplier = type === 'proveedor'
   const [name, setName] = useState(value?.name || ''); const [contact, setContact] = useState((value as Supplier)?.contact || ''); const [email, setEmail] = useState(value?.email || ''); const [phone, setPhone] = useState(value?.phone || ''); const [tried, setTried] = useState(false)
   return <Modal title={`${value ? 'Editar' : 'Nuevo'} ${type}`} subtitle="Información de contacto." onClose={onClose}>
@@ -366,7 +399,8 @@ function ContactForm({ type, value, onClose, onSave }: { type: 'cliente' | 'prov
       {isSupplier && <Field label="Persona de contacto" error={tried && !contact.trim() ? 'Este campo es obligatorio' : ''}><input value={contact} onChange={e => setContact(e.target.value)}/></Field>}
       <Field label="Correo electrónico" error={tried && !email.trim() ? 'Escribe un correo' : ''}><input type="email" value={email} onChange={e => setEmail(e.target.value)}/></Field>
       <Field label="Teléfono" error={tried && !phone.trim() ? 'Escribe un teléfono' : ''}><input value={phone} onChange={e => setPhone(e.target.value)}/></Field>
-      <div className="form-actions"><Button variant="light" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar {type}</Button></div>
+      {saveError && <p role="alert">{saveError}</p>}
+      <div className="form-actions"><Button variant="light" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving}>{saving ? 'Guardando…' : `Guardar ${type}`}</Button></div>
     </form>
   </Modal>
 }
