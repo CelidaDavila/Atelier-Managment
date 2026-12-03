@@ -77,6 +77,63 @@ function Modal({ title, subtitle, children, onClose, wide = false }: { title: st
   </dialog>
 }
 
+function BrandLogo() {
+  const storageKey = 'atelier-brand-logo'
+  const [logo, setLogo] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey)
+    } catch {
+      return null
+    }
+  })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+
+  function selectLogo(file: File) {
+    setError('')
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setError('Elige una imagen PNG, JPG o WebP de hasta 2 MB.')
+      return
+    }
+
+    setLoading(true)
+    const reader = new FileReader()
+    reader.onerror = () => {
+      setError('No se pudo leer la imagen.')
+      setLoading(false)
+    }
+    reader.onload = async () => {
+      try {
+        if (typeof reader.result !== 'string') throw new Error()
+        const image = new Image()
+        image.src = reader.result
+        await image.decode()
+        localStorage.setItem(storageKey, image.src)
+        setLogo(image.src)
+      } catch {
+        setError('No se pudo guardar la imagen. Prueba con otro archivo.')
+      } finally {
+        setLoading(false)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  return <div className="brand">
+    <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={event => {
+      const file = event.currentTarget.files?.[0]
+      event.currentTarget.value = ''
+      if (file) selectLogo(file)
+    }}/>
+    <button type="button" className="monogram" aria-label="Cambiar imagen del logo" title="Cambiar imagen del logo" disabled={loading} onClick={() => input.current?.click()}>
+      {logo ? <img src={logo} alt=""/> : 'AN'}
+    </button>
+    <div><strong>ATELIER NOIR</strong><span>BOUTIQUE · MÉXICO</span></div>
+    {error && <p className="brand-logo-error" role="alert">{error}</p>}
+  </div>
+}
+
 function Notice({ text }: { text: string }) {
   return <div className="notice" role="status"><span><Icon name="check" size={16}/></span>{text}</div>
 }
@@ -159,7 +216,7 @@ export default function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><div className="monogram">AN</div><div><strong>ATELIER NOIR</strong><span>BOUTIQUE · MÉXICO</span></div></div>
+      <BrandLogo/>
       <nav aria-label="Menú principal">{nav.map(item => <button key={item.id} aria-current={page === item.id ? 'page' : undefined} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><Icon name={item.id}/><span>{item.label}</span></button>)}</nav>
       <div className="store-status"><span className="status-dot"/><div><strong>Tienda abierta</strong><small>Sesión de Emilia</small></div></div>
     </aside>

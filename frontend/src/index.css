@@ -26,8 +26,11 @@
 
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 238px 1fr; }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 238px; background: #171714; color: #f4f0e7; padding: 32px 20px 24px; display: flex; flex-direction: column; z-index: 5; }
-.brand { display: flex; align-items: center; gap: 13px; padding: 0 8px 34px; border-bottom: 1px solid #393731; }
-.monogram { width: 40px; height: 40px; border: 1px solid #aaa496; display: grid; place-items: center; font: 17px Georgia, serif; letter-spacing: -1px; }
+.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; padding: 0 8px 34px; border-bottom: 1px solid #393731; }
+.monogram { flex: 0 0 40px; width: 40px; height: 40px; border: 1px solid #aaa496; padding: 2px; display: grid; place-items: center; font: 17px Georgia, serif; letter-spacing: -1px; }
+.monogram:hover, .monogram:focus-visible { border-color: currentColor; }
+.monogram img { width: 100%; height: 100%; object-fit: contain; }
+.brand-logo-error { flex-basis: 100%; margin: 0; font-size: 11px; }
 .brand strong { display: block; font: 13px Georgia, serif; letter-spacing: 1.7px; }
 .brand span { display: block; font-size: 8px; color: #9e998e; letter-spacing: 1.5px; margin-top: 5px; }
 .sidebar nav { display: flex; flex-direction: column; gap: 4px; margin-top: 28px; }
@@ -180,7 +183,7 @@ tbody tr:hover { background: #f8f5ee; }
 @media (max-width: 1050px) {
   .app-shell { grid-template-columns: 190px 1fr; }
   .sidebar { width: 190px; padding-inline: 14px; }
-  .brand > div:last-child { display: none; }
+  .brand > div { display: none; }
   .content { padding-inline: 25px; }
   .dashboard-grid, .supplier-grid { grid-template-columns: 1fr; }
   .supplier-contact { grid-template-columns: 1fr 1fr; }
@@ -193,7 +196,7 @@ tbody tr:hover { background: #f8f5ee; }
   .app-shell { display: block; }
   .sidebar { position: static; width: auto; padding: 14px 16px; }
   .brand { padding: 0 0 12px; }
-  .brand > div:last-child { display: block; }
+  .brand > div { display: block; }
   .sidebar nav { flex-direction: row; margin-top: 10px; overflow-x: auto; }
   .sidebar nav button { flex: 0 0 auto; gap: 6px; padding: 9px; }
   .store-status { display: none; }
