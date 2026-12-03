@@ -10,5 +10,7 @@ db = SQLAlchemy(app)
 migrate = Migrate(app, db)
 
 from app.routes import bp
+from app.sales import bp as sales_bp
 
 app.register_blueprint(bp)
+app.register_blueprint(sales_bp)

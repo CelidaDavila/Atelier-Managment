@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { listCustomers, saveCustomer, type Customer } from './api/customers'
 import { listSuppliers, saveSupplier, type Supplier } from './api/suppliers'
+import { createSale, listSales, type Sale, type SaleItem } from './api/sales'
 
 type Page = 'inicio' | 'productos' | 'inventario' | 'ventas' | 'clientes' | 'proveedores'
 type Variant = { size: string; color: string; stock: number }
@@ -14,8 +15,6 @@ type Product = {
   tone: string
   variants: Variant[]
 }
-type SaleItem = { productId: number; name: string; size: string; color: string; qty: number; price: number }
-type Sale = { id: string; date: string; customerId?: number; items: SaleItem[]; total: number }
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const dateText = (iso: string) =>
@@ -27,11 +26,6 @@ const initialProducts: Product[] = [
   { id: 3, name: 'Blusa de Seda Alba', sku: 'AT-BL-021', category: 'Blusas', price: 2190, supplierId: 1, tone: '#e6dfd2', variants: [{ size: 'CH', color: 'Perla', stock: 9 }, { size: 'M', color: 'Perla', stock: 6 }, { size: 'G', color: 'Champaña', stock: 4 }] },
   { id: 4, name: 'Pantalón Colette', sku: 'AT-PA-008', category: 'Pantalones', price: 2690, supplierId: 3, tone: '#77716b', variants: [{ size: '26', color: 'Grafito', stock: 3 }, { size: '28', color: 'Grafito', stock: 2 }, { size: '30', color: 'Camel', stock: 0 }] },
   { id: 5, name: 'Falda Plisada Noa', sku: 'AT-FA-005', category: 'Faldas', price: 2450, supplierId: 2, tone: '#8b6f67', variants: [{ size: 'CH', color: 'Rosa viejo', stock: 8 }, { size: 'M', color: 'Rosa viejo', stock: 3 }] },
-]
-const initialSales: Sale[] = [
-  { id: 'V-1048', date: new Date(Date.now() - 38 * 60000).toISOString(), customerId: 1, items: [{ productId: 3, name: 'Blusa de Seda Alba', size: 'M', color: 'Perla', qty: 1, price: 2190 }], total: 2190 },
-  { id: 'V-1047', date: new Date(Date.now() - 145 * 60000).toISOString(), customerId: 2, items: [{ productId: 2, name: 'Vestido Margot', size: 'CH', color: 'Negro', qty: 1, price: 3890 }], total: 3890 },
-  { id: 'V-1046', date: new Date(Date.now() - 23 * 3600000).toISOString(), items: [{ productId: 5, name: 'Falda Plisada Noa', size: 'CH', color: 'Rosa viejo', qty: 1, price: 2450 }], total: 2450 },
 ]
 
 function useStored<T>(key: string, fallback: T) {
@@ -123,7 +117,8 @@ export default function App() {
   const [customerStatus, setCustomerStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [supplierStatus, setSupplierStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [sales, setSales] = useStored('atelier-sales', initialSales)
+  const [sales, setSales] = useState<Sale[]>([])
+  const [salesStatus, setSalesStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [notice, setNotice] = useState('')
   const [modal, setModal] = useState<string | null>(null)
   const nav: { id: Page; label: string }[] = [
@@ -131,7 +126,21 @@ export default function App() {
     { id: 'ventas', label: 'Ventas' }, { id: 'clientes', label: 'Clientes' }, { id: 'proveedores', label: 'Proveedores' },
   ]
   const flash = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2800) }
-  const goSale = () => { setPage('ventas'); setModal('new-sale') }
+  const goSale = () => {
+    setPage('ventas')
+    if (salesStatus === 'ready') setModal('new-sale')
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listSales(controller.signal).then(records => {
+      setSales(records)
+      setSalesStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) setSalesStatus('error')
+    })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -167,18 +176,20 @@ export default function App() {
         {page === 'inicio' && <Dashboard products={products} sales={sales} customers={customers} onSale={goSale} onNavigate={setPage}/>}
         {page === 'productos' && <Products products={products} suppliers={suppliers} setProducts={setProducts} flash={flash}/>}
         {page === 'inventario' && <Inventory products={products} setProducts={setProducts} flash={flash}/>}
-        {page === 'ventas' && <Sales sales={sales} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
+        {page === 'ventas' && <Sales sales={sales} status={salesStatus} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
         {page === 'clientes' && <Customers customers={customers} setCustomers={setCustomers} status={customerStatus} sales={sales} flash={flash}/>}
         {page === 'proveedores' && <Suppliers suppliers={suppliers} setSuppliers={setSuppliers} status={supplierStatus} products={products} flash={flash}/>}
       </div>
     </main>
-    {modal === 'new-sale' && <NewSale products={products} customers={customers} onClose={() => setModal(null)} onConfirm={(items, customerId) => {
-      setProducts(products.map(p => ({ ...p, variants: p.variants.map(v => {
-        const sold = items.find(i => i.productId === p.id && i.size === v.size && i.color === v.color)
-        return sold ? { ...v, stock: v.stock - sold.qty } : v
+    {modal === 'new-sale' && <NewSale products={products} customers={customers} onClose={() => setModal(null)} onConfirm={async (requestId, items, customerId) => {
+      const saved = await createSale(requestId, items, customerId)
+      setProducts(current => current.map(p => ({ ...p, variants: p.variants.map(v => {
+        const sold = saved.items.find(i => i.productId === p.id && i.size === v.size && i.color === v.color)
+        return sold ? { ...v, stock: Math.max(0, v.stock - sold.qty) } : v
       }) })))
-      const next: Sale = { id: `V-${1049 + sales.length - initialSales.length}`, date: new Date().toISOString(), customerId, items, total: items.reduce((a, b) => a + b.price * b.qty, 0) }
-      setSales([next, ...sales]); setModal(null); flash('Venta registrada e inventario actualizado')
+      setSales(current => [saved, ...current.filter(sale => sale.id !== saved.id)])
+      setModal(null)
+      flash('Venta registrada e inventario actualizado')
     }}/>}
     {notice && <Notice text={notice}/>}
   </div>
@@ -307,19 +318,39 @@ function StockForm({ current, onClose, onSave }: { current: { product: Product; 
   </Modal>
 }
 
-function Sales({ sales, customers, products, onNew }: { sales: Sale[]; customers: Customer[]; products: Product[]; onNew: () => void }) {
+function Sales({ sales, status, customers, products, onNew }: { sales: Sale[]; status: 'loading' | 'ready' | 'error'; customers: Customer[]; products: Product[]; onNew: () => void }) {
   const [search, setSearch] = useState('')
   const filtered = sales.filter(s => (s.id + s.items.map(i => i.name).join(' ') + (customers.find(c => c.id === s.customerId)?.name || '')).toLowerCase().includes(search.toLowerCase()))
   return <>
-    <Header eyebrow="PUNTO DE VENTA" title="Ventas" description="Historial de operaciones de la boutique." action={<Button onClick={onNew}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
+    <Header eyebrow="PUNTO DE VENTA" title="Ventas" description="Historial de operaciones de la boutique." action={<Button onClick={onNew} disabled={status !== 'ready'}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
+    {status === 'loading' && <p role="status">Cargando ventas…</p>}
+    {status === 'error' && <p role="alert">No se pudieron cargar las ventas. Verifica que Flask esté activo y recarga la página.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar folio, prenda o cliente"/><span className="result-count">{filtered.length} operaciones</span></div>
     <div className="table-card"><table><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Artículos</th><th>Total</th><th>Estado</th></tr></thead><tbody>{filtered.map(s => <tr key={s.id}><td><strong>{s.id}</strong></td><td className="muted">{dateText(s.date)}</td><td>{customers.find(c => c.id === s.customerId)?.name || 'Mostrador'}</td><td>{s.items.reduce((a, i) => a + i.qty, 0)} · {s.items[0]?.name}{s.items.length > 1 ? ` +${s.items.length - 1}` : ''}</td><td><strong>{money.format(s.total)}</strong></td><td><span className="badge paid">Completada</span></td></tr>)}</tbody></table></div>
     <div className="sales-summary"><div><span>Valor del inventario</span><strong>{money.format(products.reduce((sum, p) => sum + p.price * p.variants.reduce((a, v) => a + v.stock, 0), 0))}</strong></div><div><span>Ventas registradas</span><strong>{money.format(sales.reduce((a, s) => a + s.total, 0))}</strong></div></div>
   </>
 }
 
-function NewSale({ products, customers, onClose, onConfirm }: { products: Product[]; customers: Customer[]; onClose: () => void; onConfirm: (items: SaleItem[], customerId?: number) => void }) {
+function NewSale({ products, customers, onClose, onConfirm }: { products: Product[]; customers: Customer[]; onClose: () => void; onConfirm: (requestId: string, items: SaleItem[], customerId?: number) => Promise<void> }) {
   const [search, setSearch] = useState(''); const [items, setItems] = useState<SaleItem[]>([]); const [customer, setCustomer] = useState(''); const [error, setError] = useState('')
+  const requestId = useRef<string | null>(null)
+  const submitting = useRef(false)
+  const [saving, setSaving] = useState(false)
+  async function confirmSale() {
+    if (submitting.current || items.length === 0) return
+    submitting.current = true
+    setSaving(true)
+    setError('')
+    try {
+      requestId.current ??= crypto.randomUUID()
+      await onConfirm(requestId.current, items, customer ? Number(customer) : undefined)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo confirmar la venta. Intenta de nuevo con el mismo ticket.')
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
+  }
   const available = products.filter(p => p.name.toLowerCase().includes(search.toLowerCase()) || p.sku.toLowerCase().includes(search.toLowerCase()))
   const add = (p: Product, v: Variant) => {
     const existing = items.find(i => i.productId === p.id && i.size === v.size && i.color === v.color)
@@ -328,7 +359,7 @@ function NewSale({ products, customers, onClose, onConfirm }: { products: Produc
     setError('')
   }
   const total = items.reduce((a, i) => a + i.price * i.qty, 0)
-  return <Modal title="Nueva venta" subtitle="Selecciona las prendas y revisa el total." onClose={onClose} wide>
+  return <Modal title="Nueva venta" subtitle="Selecciona las prendas y revisa el total." onClose={() => { if (!submitting.current) onClose() }} wide>
     <div className="sale-builder">
       <section className="sale-products"><Search value={search} onChange={setSearch} placeholder="Buscar prenda o SKU"/><div className="picker-list">{available.map(p => <div className="picker-product" key={p.id}><Garment product={p}/><div className="picker-info"><strong>{p.name}</strong><span>{p.sku} · {money.format(p.price)}</span><div className="variant-chips">{p.variants.map(v => <button key={v.size + v.color} disabled={v.stock === 0} onClick={() => add(p, v)}><b>{v.size}</b> · {v.color} <small>{v.stock}</small></button>)}</div></div></div>)}</div></section>
       <section className="sale-ticket"><p className="eyebrow">RESUMEN DE VENTA</p><h3>Ticket actual</h3>
@@ -338,8 +369,8 @@ function NewSale({ products, customers, onClose, onConfirm }: { products: Produc
                     if (i.qty < stock) setItems(items.map((x, n) => n === index ? { ...x, qty: x.qty + 1 } : x))
                   }}>+</button></div></div><div className="item-total"><b>{money.format(i.price * i.qty)}</b><button onClick={() => setItems(items.filter((_, n) => n !== index))}>Eliminar</button></div></div>) : <Empty>Agrega una variante para comenzar.</Empty>}</div>
         <div className="ticket-total"><span>Total</span><strong>{money.format(total)}</strong></div>
-        {error && <p className="form-error">{error}</p>}
-        <Button onClick={() => { if (!items.length) { setError('Agrega al menos una prenda'); return } onConfirm(items, customer ? Number(customer) : undefined) }} disabled={!items.length}>Confirmar venta</Button>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <Button onClick={confirmSale} disabled={!items.length || saving}>{saving ? 'Registrando…' : 'Confirmar venta'}</Button>
       </section>
     </div>
   </Modal>
