@@ -11,6 +11,8 @@ migrate = Migrate(app, db)
 
 from app.routes import bp
 from app.sales import bp as sales_bp
+from app.products import bp as products_bp
 
 app.register_blueprint(bp)
 app.register_blueprint(sales_bp)
+app.register_blueprint(products_bp)

@@ -1,3 +1,5 @@
+import type { Product } from './products'
+
 export type SaleItem = {
   productId: number
   name: string
@@ -23,7 +25,7 @@ export async function listSales(signal: AbortSignal): Promise<Sale[]> {
   return response.json()
 }
 
-export async function createSale(requestId: string, items: SaleItem[], customerId?: number): Promise<Sale> {
+export async function createSale(requestId: string, items: SaleItem[], customerId?: number): Promise<Sale & { products: Product[] }> {
   const response = await fetch(salesUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -34,7 +36,8 @@ export async function createSale(requestId: string, items: SaleItem[], customerI
     }),
   })
   if (response.status === 409) {
-    throw new Error('Ya se registró una versión anterior de este ticket. Vuelve a ingresar los datos originales para confirmarlo.')
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.error || 'El catálogo cambió. Vuelve a revisar el ticket.')
   }
   if (!response.ok) throw new Error('No se pudo registrar la venta.')
   return response.json()

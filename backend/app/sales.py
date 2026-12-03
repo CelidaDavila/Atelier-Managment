@@ -5,7 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import db
-from .models import Customer, Sale, SaleItem
+from .models import Customer, Product, Sale, SaleItem
+from .products import change_stock, lock_product, product_json
 
 bp = Blueprint("sales", __name__)
 
@@ -86,7 +87,7 @@ def create_sale():
     sale = Sale(request_id=request_id, customer_id=customer_id, items=items)
     db.session.add(sale)
     try:
-        db.session.commit()
+        db.session.flush()
     except IntegrityError:
         db.session.rollback()
         existing = db.session.scalar(select(Sale).where(Sale.request_id == request_id))
@@ -94,7 +95,29 @@ def create_sale():
             raise
         previous = sale_json(existing)
         submitted = sale_json(sale)
-        if previous.get("customerId") != submitted.get("customerId") or previous["items"] != submitted["items"]:
-            abort(409)
+        def ticket_lines(ticket):
+            return [{key: value for key, value in item.items() if key != "name"} for item in ticket["items"]]
+
+        if previous.get("customerId") != submitted.get("customerId") or ticket_lines(previous) != ticket_lines(submitted):
+            abort(409, description="Ya se registró una versión anterior de este ticket. Vuelve a ingresar los datos originales para confirmarlo.")
+        products = db.session.scalars(select(Product).where(Product.id.in_({item.product_id for item in items})))
+        previous["products"] = [product_json(product) for product in products]
         return jsonify(previous)
-    return jsonify(sale_json(sale)), 201
+
+    products = {product_id: lock_product(product_id) for product_id in sorted({item.product_id for item in items})}
+    for item in items:
+        product = products[item.product_id]
+        if product.price_cents != item.price_cents:
+            abort(409, description="Cambió el precio de una prenda. Actualiza el catálogo y vuelve a armar el ticket.")
+        item.name = product.name
+        change_stock(product, item.size, item.color, -item.qty, f"Venta V-{sale.id}")
+    response = sale_json(sale)
+    response["products"] = [product_json(product) for product in products.values()]
+    db.session.commit()
+    return jsonify(response), 201
+
+
+@bp.errorhandler(409)
+def sale_conflict(error):
+    db.session.rollback()
+    return jsonify(error=error.description), 409

@@ -2,42 +2,13 @@ import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { listCustomers, saveCustomer, type Customer } from './api/customers'
 import { listSuppliers, saveSupplier, type Supplier } from './api/suppliers'
 import { createSale, listSales, type Sale, type SaleItem } from './api/sales'
+import { adjustStock, listProducts, saveProduct, type Product, type Variant } from './api/products'
 
 type Page = 'inicio' | 'productos' | 'inventario' | 'ventas' | 'clientes' | 'proveedores'
-type Variant = { size: string; color: string; stock: number }
-type Product = {
-  id: number
-  name: string
-  sku: string
-  category: string
-  price: number
-  supplierId: number
-  tone: string
-  variants: Variant[]
-}
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const dateText = (iso: string) =>
   new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
-
-const initialProducts: Product[] = [
-  { id: 1, name: 'Blazer Étoile', sku: 'AT-BL-001', category: 'Sastrería', price: 4290, supplierId: 1, tone: '#c9b6a3', variants: [{ size: 'CH', color: 'Marfil', stock: 4 }, { size: 'M', color: 'Negro', stock: 2 }, { size: 'G', color: 'Negro', stock: 0 }] },
-  { id: 2, name: 'Vestido Margot', sku: 'AT-VS-014', category: 'Vestidos', price: 3890, supplierId: 2, tone: '#232323', variants: [{ size: 'CH', color: 'Negro', stock: 7 }, { size: 'M', color: 'Negro', stock: 5 }, { size: 'G', color: 'Borgoña', stock: 2 }] },
-  { id: 3, name: 'Blusa de Seda Alba', sku: 'AT-BL-021', category: 'Blusas', price: 2190, supplierId: 1, tone: '#e6dfd2', variants: [{ size: 'CH', color: 'Perla', stock: 9 }, { size: 'M', color: 'Perla', stock: 6 }, { size: 'G', color: 'Champaña', stock: 4 }] },
-  { id: 4, name: 'Pantalón Colette', sku: 'AT-PA-008', category: 'Pantalones', price: 2690, supplierId: 3, tone: '#77716b', variants: [{ size: '26', color: 'Grafito', stock: 3 }, { size: '28', color: 'Grafito', stock: 2 }, { size: '30', color: 'Camel', stock: 0 }] },
-  { id: 5, name: 'Falda Plisada Noa', sku: 'AT-FA-005', category: 'Faldas', price: 2450, supplierId: 2, tone: '#8b6f67', variants: [{ size: 'CH', color: 'Rosa viejo', stock: 8 }, { size: 'M', color: 'Rosa viejo', stock: 3 }] },
-]
-
-function useStored<T>(key: string, fallback: T) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const found = localStorage.getItem(key)
-      return found ? JSON.parse(found) : fallback
-    } catch { return fallback }
-  })
-  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value])
-  return [value, setValue] as const
-}
 
 const icons: Record<string, ReactNode> = {
   inicio: <><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10M9 20v-6h6v6"/></>,
@@ -112,7 +83,8 @@ function Notice({ text }: { text: string }) {
 
 export default function App() {
   const [page, setPage] = useState<Page>('inicio')
-  const [products, setProducts] = useStored('atelier-products', initialProducts)
+  const [products, setProducts] = useState<Product[]>([])
+  const [productStatus, setProductStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [customers, setCustomers] = useState<Customer[]>([])
   const [customerStatus, setCustomerStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
@@ -128,8 +100,29 @@ export default function App() {
   const flash = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2800) }
   const goSale = () => {
     setPage('ventas')
-    if (salesStatus === 'ready') setModal('new-sale')
+    if (salesStatus === 'ready' && productStatus === 'ready') setModal('new-sale')
   }
+
+  function applyProducts(updated: Product[]) {
+    setProducts(current => {
+      const byId = new Map(current.map(product => [product.id, product]))
+      for (const product of updated) {
+        if ((byId.get(product.id)?.version ?? 0) <= product.version) byId.set(product.id, product)
+      }
+      return [...byId.values()]
+    })
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    listProducts(controller.signal).then(records => {
+      setProducts(records)
+      setProductStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) setProductStatus('error')
+    })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -174,19 +167,16 @@ export default function App() {
       <div className="topbar"><span>Sucursal Polanco</span><span>{new Intl.DateTimeFormat('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</span></div>
       <div className="content">
         {page === 'inicio' && <Dashboard products={products} sales={sales} customers={customers} onSale={goSale} onNavigate={setPage}/>}
-        {page === 'productos' && <Products products={products} suppliers={suppliers} setProducts={setProducts} flash={flash}/>}
-        {page === 'inventario' && <Inventory products={products} setProducts={setProducts} flash={flash}/>}
-        {page === 'ventas' && <Sales sales={sales} status={salesStatus} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
+        {page === 'productos' && <Products products={products} suppliers={suppliers} applyProducts={applyProducts} status={productStatus} flash={flash}/>}
+        {page === 'inventario' && <Inventory products={products} applyProducts={applyProducts} status={productStatus} flash={flash}/>}
+        {page === 'ventas' && <Sales sales={sales} status={salesStatus} productStatus={productStatus} customers={customers} products={products} onNew={() => setModal('new-sale')}/>}
         {page === 'clientes' && <Customers customers={customers} setCustomers={setCustomers} status={customerStatus} sales={sales} flash={flash}/>}
         {page === 'proveedores' && <Suppliers suppliers={suppliers} setSuppliers={setSuppliers} status={supplierStatus} products={products} flash={flash}/>}
       </div>
     </main>
     {modal === 'new-sale' && <NewSale products={products} customers={customers} onClose={() => setModal(null)} onConfirm={async (requestId, items, customerId) => {
-      const saved = await createSale(requestId, items, customerId)
-      setProducts(current => current.map(p => ({ ...p, variants: p.variants.map(v => {
-        const sold = saved.items.find(i => i.productId === p.id && i.size === v.size && i.color === v.color)
-        return sold ? { ...v, stock: Math.max(0, v.stock - sold.qty) } : v
-      }) })))
+      const { products: updatedProducts, ...saved } = await createSale(requestId, items, customerId)
+      applyProducts(updatedProducts)
       setSales(current => [saved, ...current.filter(sale => sale.id !== saved.id)])
       setModal(null)
       flash('Venta registrada e inventario actualizado')
@@ -218,48 +208,67 @@ function Dashboard({ products, sales, customers, onSale, onNavigate }: { product
   </>
 }
 
-function Products({ products, suppliers, setProducts, flash }: { products: Product[]; suppliers: Supplier[]; setProducts: (p: Product[]) => void; flash: (m: string) => void }) {
+function Products({ products, suppliers, applyProducts, status, flash }: { products: Product[]; suppliers: Supplier[]; applyProducts: (products: Product[]) => void; status: 'loading' | 'ready' | 'error'; flash: (m: string) => void }) {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('Todas')
   const [editing, setEditing] = useState<Product | null | undefined>(undefined)
   const categories = ['Todas', ...new Set(products.map(p => p.category))]
   const filtered = products.filter(p => (p.name + p.sku).toLowerCase().includes(search.toLowerCase()) && (category === 'Todas' || p.category === category))
   return <>
-    <Header eyebrow="COLECCIÓN" title="Productos" description={`${products.length} prendas registradas en el catálogo.`} action={<Button onClick={() => setEditing(null)}><Icon name="plus" size={17}/>Agregar prenda</Button>}/>
+    <Header eyebrow="COLECCIÓN" title="Productos" description={`${products.length} prendas registradas en el catálogo.`} action={<Button onClick={() => setEditing(null)} disabled={status !== 'ready'}><Icon name="plus" size={17}/>Agregar prenda</Button>}/>
+    {status === 'loading' && <p role="status">Cargando productos…</p>}
+    {status === 'error' && <p role="alert">No se pudo cargar el catálogo. Verifica que Flask esté activo y recarga la página.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar por nombre o SKU"/><label className="select-wrap"><span>Categoría</span><select value={category} onChange={e => setCategory(e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label><span className="result-count">{filtered.length} resultados</span></div>
     <div className="table-card"><table><thead><tr><th>Producto</th><th>SKU</th><th>Categoría</th><th>Variantes</th><th>Precio</th><th></th></tr></thead><tbody>
       {filtered.map(p => <tr key={p.id}><td><div className="product-cell"><Garment product={p}/><strong>{p.name}</strong></div></td><td className="muted">{p.sku}</td><td>{p.category}</td><td>{p.variants.length} variantes</td><td><strong>{money.format(p.price)}</strong></td><td><button className="icon-button" aria-label="Editar" onClick={() => setEditing(p)}><Icon name="edit" size={17}/></button></td></tr>)}
-    </tbody></table>{!filtered.length && <Empty>No encontramos prendas con esos criterios.</Empty>}</div>
-    {editing !== undefined && <ProductForm product={editing} products={products} suppliers={suppliers} onClose={() => setEditing(undefined)} onSave={p => {
-      setProducts(editing ? products.map(x => x.id === p.id ? p : x) : [...products, p]); setEditing(undefined); flash(editing ? 'Cambios guardados correctamente' : 'Prenda agregada al catálogo')
+    </tbody></table>{status === 'ready' && !filtered.length && <Empty>No encontramos prendas con esos criterios.</Empty>}</div>
+    {editing !== undefined && <ProductForm product={editing} products={products} suppliers={suppliers} onClose={() => setEditing(undefined)} onSave={async fields => {
+      const saved = await saveProduct(fields, editing)
+      applyProducts([saved])
+      setEditing(undefined)
+      flash(editing ? 'Cambios guardados correctamente' : 'Prenda agregada al catálogo')
     }}/>}
   </>
 }
 
-function ProductForm({ product, products, suppliers, onClose, onSave }: { product: Product | null; products: Product[]; suppliers: Supplier[]; onClose: () => void; onSave: (p: Product) => void }) {
+function ProductForm({ product, products, suppliers, onClose, onSave }: { product: Product | null; products: Product[]; suppliers: Supplier[]; onClose: () => void; onSave: (p: Omit<Product, 'id' | 'version'>) => Promise<void> }) {
   const [name, setName] = useState(product?.name || '')
   const [sku, setSku] = useState(product?.sku || '')
   const [category, setCategory] = useState(product?.category || '')
   const [price, setPrice] = useState(product?.price.toString() || '')
-  const [supplierId, setSupplier] = useState(product?.supplierId || suppliers[0]?.id)
+  const [supplierId, setSupplier] = useState<number | null>(product ? product.supplierId : suppliers[0]?.id ?? null)
   const [variants, setVariants] = useState<Variant[]>(product?.variants || [{ size: '', color: '', stock: 0 }])
   const [tried, setTried] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const submitting = useRef(false)
   const cleanSku = sku.trim().toUpperCase()
   const duplicateSku = products.some(p => p.id !== product?.id && p.sku.toUpperCase() === cleanSku)
   const cleanVariants = variants.map(v => ({ ...v, size: v.size.trim(), color: v.color.trim() }))
   const duplicateVariants = new Set(cleanVariants.map(v => JSON.stringify([v.size.toLowerCase(), v.color.toLowerCase()]))).size !== variants.length
-  const submit = (e: FormEvent) => {
-    e.preventDefault(); setTried(true)
-    if (!name.trim() || !sku.trim() || !category.trim() || !price || duplicateSku || duplicateVariants || cleanVariants.some(v => !v.size || !v.color)) return
-    onSave({ id: product?.id || Date.now(), name: name.trim(), sku: cleanSku, category: category.trim(), price: Number(price), supplierId, tone: product?.tone || '#c8b7a4', variants: cleanVariants })
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setTried(true)
+    if (submitting.current || !name.trim() || !sku.trim() || !category.trim() || !price || duplicateSku || duplicateVariants || cleanVariants.some(v => !v.size || !v.color)) return
+    submitting.current = true
+    setSaving(true)
+    setError('')
+    try {
+      await onSave({ name: name.trim(), sku: cleanSku, category: category.trim(), price: Number(price), supplierId, tone: product?.tone || '#c8b7a4', variants: cleanVariants })
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo guardar la prenda.')
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
   }
-  return <Modal title={product ? 'Editar prenda' : 'Agregar prenda'} subtitle="Completa la información y sus variantes." onClose={onClose} wide>
+  return <Modal title={product ? 'Editar prenda' : 'Agregar prenda'} subtitle="Completa la información y sus variantes." onClose={() => { if (!submitting.current) onClose() }} wide>
     <form onSubmit={submit}><div className="form-grid">
       <Field label="Nombre de la prenda" error={tried && !name.trim() ? 'Escribe un nombre' : ''}><input value={name} onChange={e => setName(e.target.value)} placeholder="Ej. Abrigo Camille"/></Field>
       <Field label="SKU" error={tried && (!cleanSku ? 'Escribe un SKU' : duplicateSku ? 'Este SKU ya está registrado' : '')}><input value={sku} onChange={e => setSku(e.target.value)} placeholder="AT-AB-001"/></Field>
       <Field label="Categoría" error={tried && !category.trim() ? 'Indica la categoría' : ''}><input value={category} onChange={e => setCategory(e.target.value)} placeholder="Ej. Abrigos"/></Field>
       <Field label="Precio (MXN)" error={tried && !price ? 'Indica el precio' : ''}><input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)} placeholder="0.00"/></Field>
-      <Field label="Proveedor"><select value={supplierId} onChange={e => setSupplier(Number(e.target.value))}>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+      <Field label="Proveedor"><select value={supplierId ?? ''} onChange={e => setSupplier(e.target.value ? Number(e.target.value) : null)}><option value="">Sin proveedor</option>{supplierId !== null && !suppliers.some(s => s.id === supplierId) && <option value={supplierId}>Proveedor #{supplierId}</option>}{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
     </div>
     <div className="variants-head"><div><p className="eyebrow">INVENTARIO INICIAL</p><h3>Tallas y colores</h3></div><Button variant="light" onClick={() => setVariants([...variants, { size: '', color: '', stock: 0 }])}><Icon name="plus" size={15}/>Agregar variante</Button></div>
     <div className="variants">{variants.map((v, i) => <div className="variant-row" key={i}>
@@ -269,7 +278,8 @@ function ProductForm({ product, products, suppliers, onClose, onSave }: { produc
       {variants.length > 1 && <button className="icon-button remove" type="button" aria-label="Eliminar variante" onClick={() => setVariants(variants.filter((_, n) => n !== i))}><Icon name="trash" size={17}/></button>}
     </div>)}</div>
     {tried && duplicateVariants && <p className="form-error" role="alert">Cada combinación de talla y color debe ser única.</p>}
-    <div className="form-actions"><Button variant="light" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar prenda</Button></div></form>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="form-actions"><Button variant="light" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar prenda'}</Button></div></form>
   </Modal>
 }
 
@@ -277,7 +287,7 @@ function Field({ label, error, children }: { label: string; error?: string | fal
   return <label className="field"><span>{label}</span>{children}{error && <small>{error}</small>}</label>
 }
 
-function Inventory({ products, setProducts, flash }: { products: Product[]; setProducts: (p: Product[]) => void; flash: (m: string) => void }) {
+function Inventory({ products, applyProducts, status, flash }: { products: Product[]; applyProducts: (products: Product[]) => void; status: 'loading' | 'ready' | 'error'; flash: (m: string) => void }) {
   const [search, setSearch] = useState('')
   const [onlyAlerts, setOnlyAlerts] = useState(false)
   const [adjust, setAdjust] = useState<{ product: Product; variant: Variant } | null>(null)
@@ -285,9 +295,11 @@ function Inventory({ products, setProducts, flash }: { products: Product[]; setP
   const rows = products.flatMap(p => p.variants.map(v => ({ p, v }))).filter(({ p, v }) => (p.name + p.sku + v.color).toLowerCase().includes(search.toLowerCase()) && (!onlyAlerts || v.stock <= 2))
   return <>
     <Header eyebrow="CONTROL DE EXISTENCIAS" title="Inventario" description="Consulta existencias y registra cada movimiento." action={<Button onClick={() => setPickingVariant(true)} disabled={!products.length}><Icon name="plus" size={17}/>Registrar movimiento</Button>}/>
+    {status === 'loading' && <p role="status">Cargando inventario…</p>}
+    {status === 'error' && <p role="alert">No se pudo cargar el inventario. Verifica que Flask esté activo y recarga la página.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar prenda, SKU o color"/><label className="check-field"><input type="checkbox" checked={onlyAlerts} onChange={e => setOnlyAlerts(e.target.checked)}/><span>Solo alertas</span></label><span className="result-count">{rows.length} variantes</span></div>
     <div className="table-card"><table><thead><tr><th>Prenda</th><th>SKU</th><th>Talla</th><th>Color</th><th>Existencias</th><th>Estado</th><th></th></tr></thead><tbody>{rows.map(({ p, v }) => <tr key={`${p.id}${v.size}${v.color}`}><td><div className="product-cell compact"><Garment product={p}/><strong>{p.name}</strong></div></td><td className="muted">{p.sku}</td><td>{v.size}</td><td><span className="color-dot" style={{ background: p.tone }}/>{v.color}</td><td><b className="stock-number">{v.stock}</b></td><td><Badge stock={v.stock}/></td><td><button className="text-link" onClick={() => setAdjust({ product: p, variant: v })}>Ajustar</button></td></tr>)}</tbody></table></div>
-    {!rows.length && <Empty>No se encontraron variantes.</Empty>}
+    {status === 'ready' && !rows.length && <Empty>No se encontraron variantes.</Empty>}
     {pickingVariant && <Modal title="Registrar movimiento" subtitle="Elige la variante que quieres ajustar." onClose={() => setPickingVariant(false)}>
       <div className="variant-options">
         {products.flatMap(product => product.variants.map(variant =>
@@ -298,33 +310,56 @@ function Inventory({ products, setProducts, flash }: { products: Product[]; setP
         ))}
       </div>
     </Modal>}
-    {adjust && <StockForm current={adjust} onClose={() => setAdjust(null)} onSave={(type, qty) => {
-      setProducts(products.map(p => p.id !== adjust.product.id ? p : { ...p, variants: p.variants.map(v => v.size === adjust.variant.size && v.color === adjust.variant.color ? { ...v, stock: Math.max(0, v.stock + (type === 'Entrada' ? qty : -qty)) } : v) }))
-      setAdjust(null); flash('Movimiento registrado correctamente')
+    {adjust && <StockForm current={adjust} onClose={() => setAdjust(null)} onSave={async (type, qty, reason) => {
+      const saved = await adjustStock(adjust.product, adjust.variant, type, qty, reason)
+      applyProducts([saved])
+      setAdjust(null)
+      flash('Movimiento registrado correctamente')
     }}/>}
   </>
 }
 
-function StockForm({ current, onClose, onSave }: { current: { product: Product; variant: Variant }; onClose: () => void; onSave: (type: string, qty: number) => void }) {
+function StockForm({ current, onClose, onSave }: { current: { product: Product; variant: Variant }; onClose: () => void; onSave: (type: string, qty: number, reason: string) => Promise<void> }) {
   const [type, setType] = useState('Entrada'); const [qty, setQty] = useState(''); const [reason, setReason] = useState('Recepción de proveedor'); const [tried, setTried] = useState(false)
-  return <Modal title="Registrar movimiento" subtitle={`${current.product.name} · ${current.variant.size} · ${current.variant.color}`} onClose={onClose}>
-    <form onSubmit={e => { e.preventDefault(); setTried(true); if (!qty || Number(qty) < 1 || !reason) return; onSave(type, Number(qty)) }}>
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const submitting = useRef(false)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setTried(true)
+    if (submitting.current || !Number.isSafeInteger(Number(qty)) || Number(qty) < 1 || !reason) return
+    submitting.current = true
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(type, Number(qty), reason)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'No se pudo guardar el movimiento.')
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
+  }
+  return <Modal title="Registrar movimiento" subtitle={`${current.product.name} · ${current.variant.size} · ${current.variant.color}`} onClose={() => { if (!submitting.current) onClose() }}>
+    <form onSubmit={submit}>
       <div className="current-stock"><span>Existencias actuales</span><strong>{current.variant.stock} unidades</strong></div>
       <Field label="Tipo de movimiento"><select value={type} onChange={e => { setType(e.target.value); setReason(e.target.value === 'Entrada' ? 'Recepción de proveedor' : 'Merma o daño') }}><option>Entrada</option><option>Salida</option></select></Field>
       <Field label="Cantidad" error={tried && (!qty || Number(qty) < 1) ? 'Ingresa una cantidad válida' : ''}><input type="number" min="1" max={type === 'Salida' ? current.variant.stock : undefined} value={qty} onChange={e => setQty(e.target.value)} placeholder="0"/></Field>
       <Field label="Motivo" error={tried && !reason ? 'Selecciona un motivo' : ''}><select value={reason} onChange={e => setReason(e.target.value)}>{type === 'Entrada' ? <><option>Recepción de proveedor</option><option>Devolución de cliente</option><option>Corrección de inventario</option></> : <><option>Merma o daño</option><option>Devolución a proveedor</option><option>Uso interno</option><option>Corrección de inventario</option></>}</select></Field>
-      <div className="form-actions"><Button variant="light" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={type === 'Salida' && current.variant.stock === 0}>Guardar movimiento</Button></div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="form-actions"><Button variant="light" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving || (type === 'Salida' && current.variant.stock === 0)}>{saving ? 'Guardando…' : 'Guardar movimiento'}</Button></div>
     </form>
   </Modal>
 }
 
-function Sales({ sales, status, customers, products, onNew }: { sales: Sale[]; status: 'loading' | 'ready' | 'error'; customers: Customer[]; products: Product[]; onNew: () => void }) {
+function Sales({ sales, status, productStatus, customers, products, onNew }: { sales: Sale[]; status: 'loading' | 'ready' | 'error'; productStatus: 'loading' | 'ready' | 'error'; customers: Customer[]; products: Product[]; onNew: () => void }) {
   const [search, setSearch] = useState('')
   const filtered = sales.filter(s => (s.id + s.items.map(i => i.name).join(' ') + (customers.find(c => c.id === s.customerId)?.name || '')).toLowerCase().includes(search.toLowerCase()))
   return <>
-    <Header eyebrow="PUNTO DE VENTA" title="Ventas" description="Historial de operaciones de la boutique." action={<Button onClick={onNew} disabled={status !== 'ready'}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
+    <Header eyebrow="PUNTO DE VENTA" title="Ventas" description="Historial de operaciones de la boutique." action={<Button onClick={onNew} disabled={status !== 'ready' || productStatus !== 'ready'}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
     {status === 'loading' && <p role="status">Cargando ventas…</p>}
     {status === 'error' && <p role="alert">No se pudieron cargar las ventas. Verifica que Flask esté activo y recarga la página.</p>}
+    {productStatus === 'error' && <p role="alert">No se pudo cargar el catálogo para registrar ventas.</p>}
     <div className="toolbar"><Search value={search} onChange={setSearch} placeholder="Buscar folio, prenda o cliente"/><span className="result-count">{filtered.length} operaciones</span></div>
     <div className="table-card"><table><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Artículos</th><th>Total</th><th>Estado</th></tr></thead><tbody>{filtered.map(s => <tr key={s.id}><td><strong>{s.id}</strong></td><td className="muted">{dateText(s.date)}</td><td>{customers.find(c => c.id === s.customerId)?.name || 'Mostrador'}</td><td>{s.items.reduce((a, i) => a + i.qty, 0)} · {s.items[0]?.name}{s.items.length > 1 ? ` +${s.items.length - 1}` : ''}</td><td><strong>{money.format(s.total)}</strong></td><td><span className="badge paid">Completada</span></td></tr>)}</tbody></table></div>
     <div className="sales-summary"><div><span>Valor del inventario</span><strong>{money.format(products.reduce((sum, p) => sum + p.price * p.variants.reduce((a, v) => a + v.stock, 0), 0))}</strong></div><div><span>Ventas registradas</span><strong>{money.format(sales.reduce((a, s) => a + s.total, 0))}</strong></div></div>
