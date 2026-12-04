@@ -1,6 +1,8 @@
+import base64
+import binascii
 import re
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, Response, abort, jsonify, request
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -9,6 +11,12 @@ from .models import Product, ProductVariant, StockMovement, Supplier
 
 bp = Blueprint("products", __name__)
 MAX_SAFE_INTEGER = 2**53 - 1
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+PHOTO_SIGNATURES = {
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/webp": b"RIFF",
+}
 
 
 def product_json(product):
@@ -20,6 +28,7 @@ def product_json(product):
         "price": product.price_cents / 100,
         "supplierId": product.supplier_id,
         "tone": product.tone,
+        "photoUrl": f"/api/products/{product.id}/photo?v={product.version}" if product.photo_type else None,
         "version": product.version,
         "variants": [
             {"size": variant.size, "color": variant.color, "stock": variant.stock}
@@ -60,7 +69,7 @@ def product_data(data):
         or db.session.get(Supplier, supplier_id) is None
     ):
         abort(400)
-    return {
+    fields = {
         "name": text_field(data, "name"),
         "sku": text_field(data, "sku").upper(),
         "category": text_field(data, "category"),
@@ -68,6 +77,31 @@ def product_data(data):
         "supplier_id": supplier_id,
         "tone": tone,
     }
+    if "photo" in data:
+        fields["photo_type"], fields["photo_bytes"] = photo_data(data["photo"])
+    return fields
+
+
+def photo_data(value):
+    if value is None:
+        return None, None
+    message = "Elige una imagen PNG, JPG o WebP de hasta 2 MB."
+    if not isinstance(value, str) or len(value) > 4 * ((MAX_PHOTO_BYTES + 2) // 3) + 32:
+        abort(400, description=message)
+    header, separator, encoded = value.partition(",")
+    mime_type = header.removeprefix("data:").removesuffix(";base64")
+    signature = PHOTO_SIGNATURES.get(mime_type)
+    if not separator or header != f"data:{mime_type};base64" or signature is None:
+        abort(400, description=message)
+    try:
+        photo = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        abort(400, description=message)
+    if len(photo) > MAX_PHOTO_BYTES or not photo.startswith(signature):
+        abort(400, description=message)
+    if mime_type == "image/webp" and photo[8:12] != b"WEBP":
+        abort(400, description=message)
+    return mime_type, photo
 
 
 def variant_data(data):
@@ -132,6 +166,20 @@ def create_product():
     return jsonify(product_json(product)), 201
 
 
+@bp.get("/api/products/<int:product_id>/photo")
+def product_photo(product_id):
+    photo = db.session.execute(
+        select(Product.photo_type, Product.photo_bytes).where(Product.id == product_id)
+    ).one_or_none()
+    if photo is None or photo.photo_type is None:
+        abort(404)
+    response = Response(photo.photo_bytes, mimetype=photo.photo_type)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.cache_control.no_cache = True
+    response.add_etag()
+    return response.make_conditional(request)
+
+
 @bp.patch("/api/products/<int:product_id>")
 def update_product(product_id):
     data = request_object()
@@ -171,7 +219,7 @@ def create_stock_movement(product_id):
 @bp.errorhandler(409)
 def product_error(error):
     message = {
-        400: "Revisa los datos de la prenda o del movimiento.",
+        400: error.description if error.description != type(error).description else "Revisa los datos de la prenda o del movimiento.",
         404: "No se encontró la prenda.",
         409: error.description,
     }[error.code]
