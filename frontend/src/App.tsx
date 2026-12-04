@@ -53,8 +53,8 @@ function Search({ value, onChange, placeholder = 'Buscar...' }: { value: string;
 function Badge({ stock }: { stock: number }) {
   return <span className={`badge ${stock === 0 ? 'out' : stock <= 2 ? 'low' : 'ok'}`}>{stock === 0 ? 'Agotado' : stock <= 2 ? 'Stock bajo' : 'Disponible'}</span>
 }
-function Header({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: ReactNode }) {
-  return <header className="page-header"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="subtitle">{description}</p></div>{action}</header>
+function Header({ eyebrow, title, description, action }: { eyebrow: ReactNode; title: string; description?: string; action?: ReactNode }) {
+  return <header className="page-header"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{description && <p className="subtitle">{description}</p>}</div>{action}</header>
 }
 function Empty({ children }: { children: ReactNode }) { return <div className="empty">{children}</div> }
 function Modal({ title, subtitle, children, onClose, wide = false }: { title: string; subtitle?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
@@ -249,7 +249,7 @@ function Dashboard({ products, sales, customers, onSale, onNavigate }: { product
   const totalToday = sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).reduce((a, s) => a + s.total, 0)
   const alerts = products.flatMap(p => p.variants.map(v => ({ ...v, product: p }))).filter(v => v.stock <= 2)
   return <>
-    <Header eyebrow="RESUMEN DIARIO" title="Buenos días, Celida." description="Todo lo que necesita tu boutique, a primera vista." action={<Button onClick={onSale}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
+    <Header eyebrow={<span className="dashboard-eyebrow">RESUMEN DIARIO</span>} title="Buenos días, Celida." action={<Button onClick={onSale}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
     <section className="metrics">
       <article><p>Ventas de hoy</p><strong>{money.format(totalToday)}</strong><span>en {sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).length} operaciones</span></article>
       <article><p>Unidades vendidas</p><strong>{sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).flatMap(s => s.items).reduce((a, i) => a + i.qty, 0)}</strong><span>durante el día</span></article>
