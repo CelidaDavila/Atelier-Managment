@@ -221,7 +221,7 @@ export default function App() {
     <aside className="sidebar">
       <BrandLogo/>
       <nav aria-label="Menú principal">{nav.map(item => <button key={item.id} aria-current={page === item.id ? 'page' : undefined} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><Icon name={item.id}/><span>{item.label}</span></button>)}</nav>
-      <div className="store-status"><span className="status-dot"/><div><strong>Tienda abierta</strong><small>Sesión de Emilia</small></div></div>
+      <div className="store-status"><span className="status-dot"/><div><strong>Tienda abierta</strong><small>Sesión de Celida</small></div></div>
     </aside>
     <main>
       <div className="topbar"><span>Sucursal Polanco</span><span>{new Intl.DateTimeFormat('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</span></div>
@@ -249,7 +249,7 @@ function Dashboard({ products, sales, customers, onSale, onNavigate }: { product
   const totalToday = sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).reduce((a, s) => a + s.total, 0)
   const alerts = products.flatMap(p => p.variants.map(v => ({ ...v, product: p }))).filter(v => v.stock <= 2)
   return <>
-    <Header eyebrow="RESUMEN DIARIO" title="Buenos días, Emilia." description="Todo lo que necesita tu boutique, a primera vista." action={<Button onClick={onSale}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
+    <Header eyebrow="RESUMEN DIARIO" title="Buenos días, Celida." description="Todo lo que necesita tu boutique, a primera vista." action={<Button onClick={onSale}><Icon name="plus" size={17}/>Nueva venta</Button>}/>
     <section className="metrics">
       <article><p>Ventas de hoy</p><strong>{money.format(totalToday)}</strong><span>en {sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).length} operaciones</span></article>
       <article><p>Unidades vendidas</p><strong>{sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString()).flatMap(s => s.items).reduce((a, i) => a + i.qty, 0)}</strong><span>durante el día</span></article>
