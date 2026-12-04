@@ -22,7 +22,7 @@ Demo
 
 
 <p align="center">
-    <img src="assets/README-images/Home.png" width="600"/>
+    <img src="assets/README_images/Home.png" width="600"/>
 </p>
 
 \---
