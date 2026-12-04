@@ -5,7 +5,7 @@ Staff can check stock levels, record sales, and manage the product catalog, cust
 
 ## Run locally
 
-You’ll need Node.js 22.12 or later and pnpm. Run the following commands:
+Start Frontend -> You’ll need Node.js 22.12 or later and pnpm. Run the following commands:
 
 cd frontend
 
