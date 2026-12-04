@@ -1,11 +1,13 @@
 ### Start the backend
 
+
 python -m venv my_env
 .\my_env\Scripts\python.exe -m pip install Flask Flask-SQLAlchemy Flask-Migrate
 
 .\my_env\Scripts\python.exe -m flask --app app db upgrade
 
 .\my_env\Scripts\python.exe -m flask --app app run --port 5000
+
 
 Create the virtual environment and install dependencies on your first run. 
 
