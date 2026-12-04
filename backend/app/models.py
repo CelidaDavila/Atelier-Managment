@@ -51,6 +51,8 @@ class Product(db.Model):
     price_cents: orm.Mapped[int]
     supplier_id: orm.Mapped[int | None] = orm.mapped_column(sa.ForeignKey("supplier.id"))
     tone: orm.Mapped[str]
+    photo_type: orm.Mapped[str | None]
+    photo_bytes: orm.Mapped[bytes | None] = orm.mapped_column(sa.LargeBinary, deferred=True)
     version: orm.Mapped[int] = orm.mapped_column(default=1)
     variants: orm.Mapped[list["ProductVariant"]] = orm.relationship(
         cascade="all, delete-orphan", order_by="ProductVariant.id", lazy="selectin"

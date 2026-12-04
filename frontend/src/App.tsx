@@ -2,7 +2,7 @@ import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { listCustomers, saveCustomer, type Customer } from './api/customers'
 import { listSuppliers, saveSupplier, type Supplier } from './api/suppliers'
 import { createSale, listSales, type Sale, type SaleItem } from './api/sales'
-import { adjustStock, listProducts, saveProduct, type Product, type Variant } from './api/products'
+import { adjustStock, listProducts, saveProduct, type Product, type ProductInput, type Variant } from './api/products'
 
 type Page = 'inicio' | 'productos' | 'inventario' | 'ventas' | 'clientes' | 'proveedores'
 
@@ -30,14 +30,17 @@ function Icon({ name, size = 19 }: { name: string; size?: number }) {
 }
 
 function Garment({ product }: { product: Product }) {
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
   const dress = product.category === 'Vestidos' || product.category === 'Faldas'
   return <div className="garment" style={{ background: `${product.tone}18` }}>
-    <svg viewBox="0 0 90 108" aria-hidden="true">
+    {product.photoUrl && product.photoUrl !== failedPhoto
+      ? <img src={product.photoUrl} alt="" loading="lazy" onError={() => setFailedPhoto(product.photoUrl)}/>
+      : <svg viewBox="0 0 90 108" aria-hidden="true">
       {dress
         ? <path d="M35 20c2 8 18 8 20 0l8 6-8 25 18 42H17l18-42-8-25 8-6Z" fill={product.tone} stroke="#1a1917" strokeWidth="1"/>
         : <path d="M32 19c3 8 23 8 26 0l15 12-10 17-7-5v50H34V43l-7 5-10-17 15-12Z" fill={product.tone} stroke="#1a1917" strokeWidth="1"/>}
       <path d="M39 22c1 5 11 5 12 0" fill="none" stroke="#fff" strokeOpacity=".55"/>
-    </svg>
+    </svg>}
   </div>
 }
 
@@ -288,12 +291,16 @@ function Products({ products, suppliers, applyProducts, status, flash }: { produ
   </>
 }
 
-function ProductForm({ product, products, suppliers, onClose, onSave }: { product: Product | null; products: Product[]; suppliers: Supplier[]; onClose: () => void; onSave: (p: Omit<Product, 'id' | 'version'>) => Promise<void> }) {
+function ProductForm({ product, products, suppliers, onClose, onSave }: { product: Product | null; products: Product[]; suppliers: Supplier[]; onClose: () => void; onSave: (p: ProductInput) => Promise<void> }) {
   const [name, setName] = useState(product?.name || '')
   const [sku, setSku] = useState(product?.sku || '')
   const [category, setCategory] = useState(product?.category || '')
   const [price, setPrice] = useState(product?.price.toString() || '')
   const [supplierId, setSupplier] = useState<number | null>(product ? product.supplierId : suppliers[0]?.id ?? null)
+  const [photo, setPhoto] = useState<string | null>()
+  const [readingPhoto, setReadingPhoto] = useState(false)
+  const [photoError, setPhotoError] = useState('')
+  const photoPreview = photo === undefined ? product?.photoUrl : photo
   const [variants, setVariants] = useState<Variant[]>(product?.variants || [{ size: '', color: '', stock: 0 }])
   const [tried, setTried] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -303,15 +310,39 @@ function ProductForm({ product, products, suppliers, onClose, onSave }: { produc
   const duplicateSku = products.some(p => p.id !== product?.id && p.sku.toUpperCase() === cleanSku)
   const cleanVariants = variants.map(v => ({ ...v, size: v.size.trim(), color: v.color.trim() }))
   const duplicateVariants = new Set(cleanVariants.map(v => JSON.stringify([v.size.toLowerCase(), v.color.toLowerCase()]))).size !== variants.length
+  async function selectPhoto(file: File) {
+    setPhotoError('')
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setPhotoError('Elige una imagen PNG, JPG o WebP de hasta 2 MB.')
+      return
+    }
+    setReadingPhoto(true)
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject()
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      const image = new Image()
+      image.src = dataUrl
+      await image.decode()
+      setPhoto(dataUrl)
+    } catch {
+      setPhotoError('No se pudo leer la imagen.')
+    } finally {
+      setReadingPhoto(false)
+    }
+  }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setTried(true)
-    if (submitting.current || !name.trim() || !sku.trim() || !category.trim() || !price || duplicateSku || duplicateVariants || cleanVariants.some(v => !v.size || !v.color)) return
+    if (submitting.current || readingPhoto || !name.trim() || !sku.trim() || !category.trim() || !price || duplicateSku || duplicateVariants || cleanVariants.some(v => !v.size || !v.color)) return
     submitting.current = true
     setSaving(true)
     setError('')
     try {
-      await onSave({ name: name.trim(), sku: cleanSku, category: category.trim(), price: Number(price), supplierId, tone: product?.tone || '#c8b7a4', variants: cleanVariants })
+      await onSave({ name: name.trim(), sku: cleanSku, category: category.trim(), price: Number(price), supplierId, tone: product?.tone || '#c8b7a4', variants: cleanVariants, photo })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'No se pudo guardar la prenda.')
     } finally {
@@ -327,6 +358,18 @@ function ProductForm({ product, products, suppliers, onClose, onSave }: { produc
       <Field label="Precio (MXN)" error={tried && !price ? 'Indica el precio' : ''}><input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)} placeholder="0.00"/></Field>
       <Field label="Proveedor"><select value={supplierId ?? ''} onChange={e => setSupplier(e.target.value ? Number(e.target.value) : null)}><option value="">Sin proveedor</option>{supplierId !== null && !suppliers.some(s => s.id === supplierId) && <option value={supplierId}>Proveedor #{supplierId}</option>}{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
     </div>
+    <div className="product-photo">
+      {photoPreview && <img src={photoPreview} alt="Vista previa de la prenda"/>}
+      <Field label={photoPreview ? 'Cambiar foto de la prenda' : 'Foto de la prenda'}>
+        <input type="file" accept="image/png,image/jpeg,image/webp" disabled={saving || readingPhoto} onChange={e => {
+          const file = e.currentTarget.files?.[0]
+          e.currentTarget.value = ''
+          if (file) void selectPhoto(file)
+        }}/>
+      </Field>
+      {photoPreview && <Button variant="text" disabled={saving || readingPhoto} onClick={() => { setPhoto(null); setPhotoError('') }}>Quitar foto</Button>}
+    </div>
+    {photoError && <p className="form-error" role="alert">{photoError}</p>}
     <div className="variants-head"><div><p className="eyebrow">INVENTARIO INICIAL</p><h3>Tallas y colores</h3></div><Button variant="light" onClick={() => setVariants([...variants, { size: '', color: '', stock: 0 }])}><Icon name="plus" size={15}/>Agregar variante</Button></div>
     <div className="variants">{variants.map((v, i) => <div className="variant-row" key={i}>
       <Field label="Talla" error={tried && !v.size.trim() ? 'Requerida' : ''}><input value={v.size} onChange={e => setVariants(variants.map((x, n) => n === i ? { ...x, size: e.target.value } : x))}/></Field>
@@ -336,7 +379,7 @@ function ProductForm({ product, products, suppliers, onClose, onSave }: { produc
     </div>)}</div>
     {tried && duplicateVariants && <p className="form-error" role="alert">Cada combinación de talla y color debe ser única.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="form-actions"><Button variant="light" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar prenda'}</Button></div></form>
+    <div className="form-actions"><Button variant="light" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving || readingPhoto}>{saving ? 'Guardando…' : 'Guardar prenda'}</Button></div></form>
   </Modal>
 }
 

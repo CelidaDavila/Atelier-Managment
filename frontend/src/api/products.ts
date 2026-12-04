@@ -9,10 +9,11 @@ export type Product = {
   price: number
   supplierId: number | null
   tone: string
+  photoUrl: string | null
   variants: Variant[]
 }
 
-type ProductInput = Omit<Product, 'id' | 'version'>
+export type ProductInput = Omit<Product, 'id' | 'version' | 'photoUrl'> & { photo?: string | null }
 const productsUrl = '/api/products'
 
 export async function listProducts(signal: AbortSignal): Promise<Product[]> {

@@ -97,6 +97,10 @@ tbody tr:hover { background: #f8f5ee; }
 .product-cell { display: flex; align-items: center; gap: 13px; min-width: 200px; }
 .garment { width: 48px; height: 56px; display: grid; place-items: center; overflow: hidden; flex: 0 0 auto; }
 .garment svg { width: 88%; height: 90%; }
+.garment img { width: 100%; height: 100%; object-fit: cover; }
+.product-photo { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.product-photo .field { margin: 0; min-width: 0; }
+.product-photo img { width: 64px; height: 76px; object-fit: cover; }
 .product-cell.compact .garment { width: 38px; height: 43px; }
 .icon-button { width: 34px; height: 34px; display: inline-grid; place-items: center; border: 0; background: transparent; color: var(--ink); }
 .icon-button:hover { background: #e8e3d9; }
